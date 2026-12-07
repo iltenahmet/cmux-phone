@@ -64,6 +64,7 @@ IDLE_STREAM_SECONDS = 0.06  # and once it has been still for a second
 # Claude Code scrolls further per wheel event when events come under 40 ms apart, so scroll calls stay further apart.
 WHEEL_SECONDS = 0.07
 WHEEL_ROWS = (3, 8, 16)  # rows Claude Code scrolls for 1, 2 and 3 lines in one cmux scroll call
+OPENCODE_WHEEL_ROWS = (9, 18, 27)  # opencode scrolls three rows for each wheel event
 MAX_WHEEL_ROWS = 400  # the most scrolling one pane can be owed
 MOUSE_MODES = {1000, 1002, 1003}  # the app in the pane asked for mouse events, so it gets the wheel
 
@@ -75,7 +76,7 @@ CLAUDE_NOTICE = re.compile(r"new task\? /clear|Compacted\s+while\s+idle|^[⏺●
 # Claude Code's spinner line ("✻ Thinking…"), or Cursor's (" ⠰⠳ Working").
 SPINNER = re.compile(r"^[✻✶✳✢✽·*+] \S.*…|^ [⠀-⣿]+ \S")
 # The coding agents a pane can run, by process name. Cursor's CLI is started as `agent` or `cursor-agent`.
-AGENT_PROCESS = {"claude": "claude", "codex": "codex", "agent": "cursor", "cursor-agent": "cursor"}
+AGENT_PROCESS = {"claude": "claude", "codex": "codex", "agent": "cursor", "cursor-agent": "cursor", "opencode": "opencode"}
 # For each agent: its input box, matched against a line and the next one joined by "\n", and a line it shows
 # while it works.
 # Claude Code: a rule, then the ❯ line. Cursor: a bar of ▄, then the → line. Codex: the › line, with no rule.
@@ -85,6 +86,16 @@ WORKING = {"claude": SPINNER, "cursor": re.compile(r"ctrl\+c to stop\s*$"), "cod
 # Claude Code and Cursor hide the input box while they ask you something. Codex keeps its › line, so its
 # question or approval is known by the hint under it.
 CODEX_ASK = re.compile(r"to confirm\b|to submit (answer|all)\b|enter continue")
+# opencode's input box is the last run of lines that start with a ┃ bar; a question or permission takes its place.
+OPENCODE_BAR = re.compile(r"^ {0,4}[┃╹]")
+OPENCODE_ASK = re.compile(r"△ Permission|△ Reject|\besc dismiss\b|\benter (submit|confirm|toggle)\b")
+OPENCODE_WORKING = re.compile(r"\besc (again to )?interrupt\b")
+# The line under a reply ("Build · GPT-5 · 4.7s · 15 tok/s"), and hints that are not part of the conversation.
+OPENCODE_NOTICE = re.compile(r"^\w[\w ]* · \S.* · (\d[\dhms. ]*s\b|interrupted)|^Press ctrl\+b to|^Jump to latest|^△ |^(# )?Questions$")
+# A dialog (command palette, model list) has its title at the left of a line and "esc" at the right.
+OPENCODE_DIALOG = re.compile(r"\S {2,}esc\s*$")
+OPENCODE_LINE_KEYS = {True: "ctrl+alt+y", False: "ctrl+alt+e"}  # opencode's keys to scroll one line up and down
+OPENCODE_BOTTOM_KEY = "ctrl+alt+g"
 
 
 class CmuxError(Exception):
@@ -256,6 +267,7 @@ def frame(g, offset):
 fit_lock = threading.Lock()
 fitted = {}  # pane id -> {"policy": the pane's own size policy, "size": [cols, rows], "until": lease expiry}
 scrolled = {}  # pane id -> rows the phone has scrolled back
+opencode_scrolled = set()  # opencode panes the phone has scrolled, until something is typed into them
 
 
 def save_fitted():
@@ -314,6 +326,7 @@ def release(pane=None):
             if restore(p, fitted[p]["policy"]):
                 del fitted[p]
                 scrolled.pop(p, None)
+                opencode_scrolled.discard(p)
         save_fitted()
 
 
@@ -330,24 +343,46 @@ def housekeeping():
 
 
 def to_bottom(pane):
-    """Typing into a pane the phone has scrolled back shows the bottom again."""
+    """Typing into a pane the phone has scrolled back shows the bottom again. Claude Code goes there by itself; opencode is told to."""
     scrolled.pop(pane, None)
+    if pane in opencode_scrolled:
+        opencode_scrolled.discard(pane)
+        rpc("surface.send_key", {"surface_id": pane, "key": OPENCODE_BOTTOM_KEY})
 
 
 wheel_lock = threading.Lock()
 wheel = {}  # pane id -> rows still owed to the app (up is positive), where the finger is, and the last call's direction
 
 
-def scroll(pane, up, count, col, row):
+def opencode_takes_line_keys(g):
+    """Whether opencode's scroll keys scroll its conversation now. They close an open dialog instead, so not then:
+    a dialog has "esc" in its title line, or the cursor above the input box."""
+    lines, cursor = screen_lines(g), g.get("cursor") or {}
+    box = body_end(lines, "opencode")
+    return (box < len(lines) and not any(OPENCODE_DIALOG.search(l) for l in lines)
+            and (not cursor.get("visible") or cursor.get("row", 0) >= box))
+
+
+def scroll(s, up, count, col, row):
     """A swipe on the phone, in rows. An app that reads the mouse gets it as wheel input; otherwise the
-    phone scrolls through the pane's history, which cmux hands over with the screen."""
+    phone scrolls through the pane's history, which cmux hands over with the screen.
+    opencode gets its scroll keys: they move one line each, where the wheel moves at least nine and does nothing
+    over the input box."""
+    pane = s["id"]
     g = grid(pane)
     if not reads_mouse(g):
         scrolled[pane] = max(0, min(scrolled.get(pane, 0) + (count if up else -count), g.get("scrollback_rows", 0)))
         return
+    opencode = agent_ttys(max_age=10).get(s["tty"]) == "opencode"
+    if opencode and opencode_takes_line_keys(g):
+        opencode_scrolled.add(pane)
+        for _ in range(min(count, MAX_WHEEL_ROWS)):
+            rpc("surface.send_key", {"surface_id": pane, "key": OPENCODE_LINE_KEYS[up]})
+        return
     rows = count if up else -count
     with wheel_lock:
         w = wheel.setdefault(pane, {"rows": 0, "up": None, "at": 0, "running": False})
+        w["steps"] = OPENCODE_WHEEL_ROWS if opencode else WHEEL_ROWS
         # A swipe the other way drops what is still owed; a row or two of overshoot is kept and taken off.
         owed = 0 if w["rows"] * rows < 0 and abs(w["rows"]) > 2 else w["rows"]
         w.update(rows=max(-MAX_WHEEL_ROWS, min(MAX_WHEEL_ROWS, owed + rows)), col=col, row=row)
@@ -365,13 +400,14 @@ def turn_wheel(pane):
             w = wheel[pane]
             wait = w["at"] + WHEEL_SECONDS - time.monotonic()
             if wait <= 0:
-                if abs(w["rows"]) < 2:
+                steps = w["steps"]
+                if abs(w["rows"]) < steps[0] / 2:
                     w["running"] = False
                     return
                 up = w["rows"] > 0
-                lines = 3 if abs(w["rows"]) >= WHEEL_ROWS[2] else 2 if abs(w["rows"]) >= WHEEL_ROWS[1] else 1
+                lines = 3 if abs(w["rows"]) >= steps[2] else 2 if abs(w["rows"]) >= steps[1] else 1
                 # Claude Code ignores the first wheel event after a change of direction.
-                moved = WHEEL_ROWS[lines - 1] - (w["up"] not in (None, up))
+                moved = steps[lines - 1] - (w["up"] not in (None, up))
                 w.update(rows=w["rows"] - (moved if up else -moved), up=up, at=time.monotonic())
                 call = {"surface_id": pane, "delta_lines": lines if up else -lines, "col": w["col"] - 1, "row": w["row"] - 1}
         if wait > 0:
@@ -465,22 +501,53 @@ def new_session():
     return wait_for(lambda: next((w["id"] for w in windows() if w["id"] not in before), None))
 
 
-def agent_ttys():
-    """tty -> the coding agent in its foreground: "claude", "codex" or "cursor"."""
+agents = {"at": 0, "ttys": {}}  # the last answer of agent_ttys
+
+
+def agent_ttys(max_age=0):
+    """tty -> the coding agent in its foreground: "claude", "codex", "cursor" or "opencode".
+    ps is slow with many processes, so a swipe takes an answer up to max_age seconds old; the list's poll renews it."""
+    if max_age and time.monotonic() - agents["at"] < max_age:
+        return agents["ttys"]
     out = subprocess.run(["ps", "-A", "-o", "tty=,stat=,comm="], capture_output=True, text=True, env={"LC_ALL": "C"}).stdout
-    return {parts[0]: AGENT_PROCESS[os.path.basename(parts[2])] for parts in (line.split(None, 2) for line in out.splitlines())
+    ttys = {parts[0]: AGENT_PROCESS[os.path.basename(parts[2])] for parts in (line.split(None, 2) for line in out.splitlines())
             if len(parts) == 3 and "+" in parts[1] and os.path.basename(parts[2]) in AGENT_PROCESS}
+    agents.update(at=time.monotonic(), ttys=ttys)
+    return ttys
 
 
 def body_end(lines, agent):
     """Index of the top of the agent's input box; everything from there down is prompt and footer."""
+    if agent == "opencode":
+        top = next((i for i in range(len(lines) - 1, -1, -1) if OPENCODE_BAR.match(lines[i])), len(lines))
+        while 0 < top < len(lines) and OPENCODE_BAR.match(lines[top - 1]):
+            top -= 1
+        return top
     for i in range(len(lines) - 2, -1, -1):
         if INPUT_BOX[agent].match(lines[i] + "\n" + lines[i + 1]):
             return i
     return len(lines)
 
 
+def opencode_last_line(lines):
+    """The question or permission opencode shows, or else the last paragraph above its input box."""
+    end = body_end(lines, "opencode")
+    asking = status(lines, "opencode") == "needs_you"
+    paragraphs = [""]
+    for l in lines[end:] if asking else lines[:end]:
+        # A wide pane has a sidebar: text that starts far right, or after a gap.
+        text = re.split(r" {4,}", l.replace("┃", " ").strip())[0] if len(l) - len(l.lstrip()) < 40 else ""
+        if not re.search(r"\w", text):
+            paragraphs.append("")
+        else:
+            paragraphs[-1] = f"{paragraphs[-1]} {text}".strip()
+    found = [p for p in paragraphs if p and not OPENCODE_NOTICE.search(p)]
+    return (found[0] if asking else found[-1]) if found else ""
+
+
 def last_line(lines, agent):
+    if agent == "opencode":
+        return opencode_last_line(lines)
     lines = lines[:body_end(lines, agent)]
     # A line with no letter or digit is blank or a box border.
     content = [l for l in lines if re.search(r"\w", l) and not RULE.match(l) and not CLAUDE_NOTICE.search(l)]
@@ -502,6 +569,9 @@ def last_line(lines, agent):
 
 def status(lines, agent):
     end = body_end(lines, agent)
+    if agent == "opencode":
+        box = lines[end:] or lines
+        return "needs_you" if any(OPENCODE_ASK.search(l) for l in box) else "working" if any(OPENCODE_WORKING.search(l) for l in box) else "idle"
     if end == len(lines) or agent == "codex" and any(CODEX_ASK.search(l) for l in lines[end:]):
         return "needs_you"  # no input box on screen means a question or menu is open
     # The two lines at the top of the box too: Cursor shows "ctrl+c to stop" in its → line.
@@ -724,7 +794,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": "server error"})
 
     def stream(self, pane):
-        """The open pane's screen as server-sent events: a frame whenever the screen, its size or the scroll changes.
+        """The open pane's screen as server-sent events: a frame whenever the screen, its size or the scroll changes,
+        and every two seconds, which redraws a page that missed one and shows when the phone has left.
         The open stream is what keeps the pane sized to the phone. It ends when the phone goes or the pane closes."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -747,19 +818,16 @@ class Handler(BaseHTTPRequestHandler):
             except CmuxError as e:
                 self.wfile.write(f"event: gone\ndata: {json.dumps(str(e))}\n\n".encode())
                 return self.wfile.flush()
-            key = (g.get("render_epoch"), g.get("render_revision"), g.get("columns"), g.get("rows"), scrolled.get(pane, 0))
-            if key != seen:
-                text, offset = frame(g, scrolled.get(pane, 0))
+            # cmux's render_revision goes up with every read, so what would be drawn is compared instead.
+            text, offset = frame(g, scrolled.get(pane, 0))
+            key = (text, g.get("columns"), g.get("rows"), offset)
+            if key != seen or now - said > 2:
                 if offset != scrolled.get(pane, 0):
                     scrolled[pane] = offset
                 body = {"frame": text, "cols": g.get("columns"), "rows": g.get("rows"), "scrolled": offset, "mouse": reads_mouse(g)}
                 self.wfile.write(f"data: {json.dumps(body)}\n\n".encode())
                 self.wfile.flush()
-                seen, changed, said = key, now, now
-            elif now - said > 4:  # a comment line every few seconds, so a phone that left is noticed
-                self.wfile.write(b": still here\n\n")
-                self.wfile.flush()
-                said = now
+                seen, changed, said = key, now if key != seen else changed, now
             time.sleep(STREAM_SECONDS if now - changed < 1 else IDLE_STREAM_SECONDS)
 
     def do_POST(self):
@@ -848,7 +916,7 @@ class Handler(BaseHTTPRequestHandler):
                 count, col, row = body.get("count"), body.get("col"), body.get("row")
                 if not all(isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 1000 for v in (count, col, row)):
                     return self.reply(400, {"error": "bad scroll"})
-                scroll(pane, bool(body.get("up")), count, col, row)
+                scroll(s, bool(body.get("up")), count, col, row)
             elif action == "paste":
                 # Dictated text or photos go into the pane's input; the phone's Enter key submits it.
                 text, images = body.get("text", ""), body.get("images") or []
@@ -875,7 +943,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not key:
                     return self.reply(400, {"error": "key not allowed"})
                 to_bottom(pane)
-                if key.isdigit():
+                if key == "alt+p" and agent_ttys(max_age=10).get(s["tty"]) == "opencode":
+                    # The model button. opencode's model list is on ctrl+x then m.
+                    rpc("surface.send_key", {"surface_id": pane, "key": "ctrl+x"})
+                    rpc("surface.send_text", {"surface_id": pane, "text": "m"})
+                elif key.isdigit():
                     rpc("surface.send_text", {"surface_id": pane, "text": key})
                 else:
                     rpc("surface.send_key", {"surface_id": pane, "key": key})

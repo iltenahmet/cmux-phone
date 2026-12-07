@@ -115,6 +115,18 @@ try {
     assert(await shows("typed-on-42"), "not back at the bottom");
   });
 
+  await check("a finger on the terminal rests on something a redraw keeps", async () => {
+    // iOS ends a touch whose element is removed, and a redraw replaces the terminal's text.
+    const kept = await page.evaluate(async () => {
+      const box = document.querySelector(".xterm-screen").getBoundingClientRect(), under = [];
+      for (let y = 10; y < box.height; y += 20) for (let x = 10; x < box.width; x += 20) under.push(document.elementFromPoint(box.left + x, box.top + y));
+      term.refresh(0, term.rows - 1);
+      await new Promise((r) => setTimeout(r, 300));
+      return under.every((e) => e && e.isConnected);
+    });
+    assert(kept, "a redraw removed what the finger was on, so the swipe would stop there");
+  });
+
   await check("an app that reads the mouse gets a swipe as whole wheel events", async () => {
     // Counts the wheel events it reads, and any byte that is not part of one: a split event shows as stray bytes.
     const counter = path.join(state, "wheel_count.py");

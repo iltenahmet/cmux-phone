@@ -1,0 +1,40 @@
+     - 131
+     - 132                                                                                          Numbers 1 to 150 list
+     - 133
+     - 134                                                                                          Context
+     - 135                                                                                          12,144 tokens
+     - 136                                                                                          3% used
+     - 137
+     - 138
+     - 139
+     - 140
+     - 141
+     - 142                                  Search commands                                  esc
+     - 143
+     - 144                                  Suggested
+     - 145                              ┃   Switch session                              ctrl+x l
+     - 146                                  New session                                 ctrl+x n
+     - 147                                  Switch model                                ctrl+x m
+     - 148                                  Open settings
+     - 149
+     - 150                                  Prompt
+                                            Queue prompt                            ctrl+x enter
+     Build · GPT-6.2 Astra · 13.9s · 65.    Skills
+
+  ┃                                         Session
+  ┃  In one sentence of at least 30 word    Open editor                                 ctrl+x e
+  ┃                                         Manage workspaces
+                                            Ask a side question One-shot answer from the session
+     tmux is a terminal multiplexer that
+     windows, and panes, then disconnect and reconnect later while those programs keep running
+     on the machine that hosts the session.
+
+     Build · GPT-6.2 Astra · 3.6s · 42.2 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · GPT-6.2 Astra OpenAI · xhigh
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ~/demo               12.1K (3%)  ctrl+p commands    ~/demo
+

@@ -108,6 +108,8 @@
   #to-bottom { position: absolute; bottom: 100%; right: 0; min-height: 44px; padding: 0 7px; background: var(--bg);
     border: 1px solid var(--line); border-right: 0; border-bottom: 0; z-index: 6; }
   #to-bottom::before { content: "["; color: var(--dim); } #to-bottom::after { content: "]"; color: var(--dim); }
+  /* A redraw replaces the terminal's text, and iOS ends a touch whose element is gone. So touches land on what stays. */
+  #term .xterm-rows { pointer-events: none; }
   #mic.recording { background: var(--red); color: var(--bg); }
   #mic.recording::before, #mic.recording::after { color: inherit; }
   .icon { width: 20px; height: 20px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; }

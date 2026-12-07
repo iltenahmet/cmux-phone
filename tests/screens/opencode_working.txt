@@ -1,0 +1,40 @@
+     - 125
+     - 126                                                                                          Numbers 1 to 150 list
+     - 127
+     - 128                                                                                          Context
+     - 129                                                                                          12,075 tokens
+     - 130                                                                                          3% used
+     - 131
+     - 132
+     - 133
+     - 134
+     - 135
+     - 136
+     - 137
+     - 138
+     - 139
+     - 140
+     - 141
+     - 142
+     - 143
+     - 144
+     - 145
+     - 146
+     - 147
+     - 148
+     - 149
+     - 150
+
+     Build · GPT-6.2 Astra · 13.9s · 65.7 tok/s
+
+  ┃
+  ┃  In one sentence of at least 30 words, say what tmux is. No tools.
+  ┃
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · GPT-6.2 Astra OpenAI · xhigh
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ■■■■■■⬝⬝ esc interrupt                                            12.1K (3%)  ctrl+p commands    ~/demo
+
